@@ -1,5 +1,20 @@
 Forked this from mrlongshen/blockpublictorrent-iptables in order to better maintain the trackers blacklists. I use this on some of my VPN servers to block clients from using torrents and getting DMCA complaints against the servers. 
 
+## Requirements
+
+- Debian-based Linux server with IPv4 support.
+- Root privileges.
+- Internet access for downloading blocklists and resolving tracker domains.
+- Required packages: `curl`, `python3`, `bind9-host`, `iptables`, and `iptables-persistent`.
+
+Install dependencies on Debian as root:
+
+```bash
+apt-get update && apt-get install -y curl python3 bind9-host iptables iptables-persistent
+```
+
+The standard Debian `coreutils` package provides additional utilities used by the script.
+
 ## Installation
 
 ```bash
