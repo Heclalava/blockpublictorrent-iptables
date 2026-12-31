@@ -14,6 +14,12 @@ HOSTS_SPEC = importlib.util.spec_from_file_location(
 hosts_module = importlib.util.module_from_spec(HOSTS_SPEC)
 HOSTS_SPEC.loader.exec_module(hosts_module)
 
+RESOLVER_SPEC = importlib.util.spec_from_file_location(
+    "resolve_trackers", Path(__file__).resolve().parents[1] / "scripts/resolve_trackers.py"
+)
+resolver_module = importlib.util.module_from_spec(RESOLVER_SPEC)
+RESOLVER_SPEC.loader.exec_module(resolver_module)
+
 
 class HostnameTests(unittest.TestCase):
     def test_plain_domain(self):
@@ -114,6 +120,94 @@ class HostsMigrationTests(unittest.TestCase):
     def test_invalid_blocklist_is_rejected(self):
         with self.assertRaises(ValueError):
             hosts_module.update_hosts("127.0.0.1 localhost\n", "0.0.0.0 invalid_domain\n")
+
+
+class TrackerResolutionTests(unittest.TestCase):
+    @staticmethod
+    def answer(address):
+        return [(2, 1, 6, "", (address, 0))]
+
+    def test_resolves_and_deduplicates_ipv4_addresses(self):
+        records = {
+            "one.example": self.answer("8.8.8.8"),
+            "two.example": self.answer("8.8.8.8"),
+            "three.example": self.answer("1.1.1.1"),
+            "four.example": self.answer("9.9.9.9"),
+        }
+
+        def fake_resolver(domain, *args):
+            import socket
+            if domain not in records:
+                raise socket.gaierror()
+            return records[domain]
+
+        addresses, failed, resolved = resolver_module.resolve_trackers(
+            list(records), resolver=fake_resolver,
+            min_resolved_ratio=0.75, min_unique_addresses=3,
+        )
+        self.assertEqual(addresses, ["1.1.1.1", "8.8.8.8", "9.9.9.9"])
+        self.assertEqual(failed, [])
+        self.assertEqual(resolved, 4)
+
+    def test_reports_unresolved_domains(self):
+        import socket
+
+        def fake_resolver(domain, *args):
+            if domain == "missing.example":
+                raise socket.gaierror()
+            return self.answer("8.8.8.8")
+
+        addresses, failed, resolved = resolver_module.resolve_trackers(
+            ["one.example", "missing.example"],
+            resolver=fake_resolver,
+            min_resolved_ratio=0.5,
+            min_unique_addresses=1,
+        )
+        self.assertEqual(addresses, ["8.8.8.8"])
+        self.assertEqual(failed, ["missing.example"])
+        self.assertEqual(resolved, 1)
+
+    def test_ignores_non_global_ipv4_addresses(self):
+        def fake_resolver(domain, *args):
+            if domain == "private.example":
+                return self.answer("192.168.1.1")
+            return self.answer("8.8.8.8")
+
+        addresses, failed, resolved = resolver_module.resolve_trackers(
+            ["public.example", "private.example"],
+            resolver=fake_resolver,
+            min_resolved_ratio=0.5,
+            min_unique_addresses=1,
+        )
+        self.assertEqual(addresses, ["8.8.8.8"])
+        self.assertEqual(failed, ["private.example"])
+        self.assertEqual(resolved, 1)
+
+    def test_rejects_low_resolution_ratio(self):
+        import socket
+
+        def fake_resolver(domain, *args):
+            raise socket.gaierror()
+
+        with self.assertRaisesRegex(ValueError, "domains resolved"):
+            resolver_module.resolve_trackers(
+                ["one.example", "two.example"],
+                resolver=fake_resolver,
+                min_resolved_ratio=0.5,
+                min_unique_addresses=1,
+            )
+
+    def test_rejects_too_few_unique_addresses(self):
+        def fake_resolver(domain, *args):
+            return self.answer("8.8.8.8")
+
+        with self.assertRaisesRegex(ValueError, "unique IPv4 addresses"):
+            resolver_module.resolve_trackers(
+                ["one.example", "two.example"],
+                resolver=fake_resolver,
+                min_resolved_ratio=1.0,
+                min_unique_addresses=2,
+            )
 
 
 if __name__ == "__main__":

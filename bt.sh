@@ -7,6 +7,8 @@ WORK="$(mktemp -d)"
 TRACKERS="$WORK/trackers"
 HOSTS="$WORK/hostsTrackers"
 HELPER="$WORK/manage_hosts.py"
+RESOLVER="$WORK/resolve_trackers.py"
+ADDRESSES="$WORK/tracker-addresses"
 RULES="$WORK/firewall.rules"
 SAVE="$WORK/rules.v4"
 TRACKERS_TMP="/etc/.trackers.$$"
@@ -35,6 +37,7 @@ echo "Downloading current blocklists ..."
 curl -fsSLo "$TRACKERS" "$REPO/trackers" || fail "Tracker download failed."
 curl -fsSLo "$HOSTS" "$REPO/hostsTrackers" || fail "Website blocklist download failed."
 curl -fsSLo "$HELPER" "$REPO/scripts/manage_hosts.py" || fail "Hosts helper download failed."
+curl -fsSLo "$RESOLVER" "$REPO/scripts/resolve_trackers.py" || fail "Tracker resolver download failed."
 
 python3 - "$TRACKERS" "$HOSTS" "$HELPER" <<'PY'
 import importlib.util
@@ -62,15 +65,19 @@ module.parse_blocklist(hosts.read_text(encoding="utf-8"))
 print(f"Validated {len(lines)} trackers and website entries.")
 PY
 
+echo "Resolving tracker domains to IPv4 addresses ..."
+python3 "$RESOLVER" "$TRACKERS" "$ADDRESSES" ||
+    fail "Tracker DNS resolution failed; firewall was not changed."
+
 echo "Preparing IPv4 firewall update ..."
 
 {
     echo '*filter'
     echo "-F $CHAIN"
-    while IFS= read -r domain; do
-        [[ -n "$domain" ]] || continue
-        printf -- '-A %s -d %s -j DROP\n' "$CHAIN" "$domain"
-    done < "$TRACKERS"
+    while IFS= read -r address; do
+        [[ -n "$address" ]] || continue
+        printf -- '-A %s -d %s -j DROP\n' "$CHAIN" "$address"
+    done < "$ADDRESSES"
     echo COMMIT
 } > "$RULES"
 

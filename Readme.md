@@ -20,7 +20,7 @@ Each run performs the full update: IPv4 firewall rules, `/etc/trackers`, and the
 
 ## Firewall
 
-Tracker domains use the dedicated IPv4 `BLOCKPUBLICTORRENT` chain, hooked into `INPUT`, `FORWARD`, and `OUTPUT`. The script saves the live IPv4 ruleset to `/etc/iptables/rules.v4`. IPv6 rules are not modified.
+Tracker domains are resolved on the VPS to unique, globally routable IPv4 addresses. These addresses populate the dedicated `BLOCKPUBLICTORRENT` chain, hooked into `INPUT`, `FORWARD`, and `OUTPUT`. Unresolved domains and non-global addresses are skipped. The update aborts if fewer than 75% of tracker domains resolve or fewer than 50 unique IPv4 addresses are obtained, leaving the firewall unchanged. The script saves the live IPv4 ruleset to `/etc/iptables/rules.v4`. IPv6 rules are not modified.
 
 ## Hosts file
 
@@ -45,3 +45,4 @@ Workflow: `.github/workflows/update-lists.yml`
 Generator: `scripts/update_lists.py`
 
 Hosts helper: `scripts/manage_hosts.py`
+Tracker resolver: `scripts/resolve_trackers.py`
