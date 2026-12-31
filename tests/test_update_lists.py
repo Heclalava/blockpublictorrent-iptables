@@ -71,6 +71,27 @@ class HostnameTests(unittest.TestCase):
         self.assertIsNone(module.hostname("localhost"))
 
 
+class BlocklistGenerationTests(unittest.TestCase):
+    def test_hosts_output_includes_trackers_and_websites(self):
+        trackers = {"tracker-only.example", "shared.example"}
+        websites = {"website-only.example", "shared.example"}
+
+        tracker_text, hosts_text = module.build_blocklists(trackers, websites)
+
+        self.assertEqual(
+            tracker_text.splitlines(),
+            ["shared.example", "tracker-only.example"],
+        )
+        self.assertEqual(
+            hosts_text.splitlines(),
+            [
+                "0.0.0.0 shared.example",
+                "0.0.0.0 tracker-only.example",
+                "0.0.0.0 website-only.example",
+            ],
+        )
+
+
 class HostsMigrationTests(unittest.TestCase):
     def setUp(self):
         self.old = "\n".join(
@@ -123,90 +144,93 @@ class HostsMigrationTests(unittest.TestCase):
 
 
 class TrackerResolutionTests(unittest.TestCase):
-    @staticmethod
-    def answer(address):
-        return [(2, 1, 6, "", (address, 0))]
-
-    def test_resolves_and_deduplicates_ipv4_addresses(self):
+    def test_resolves_exclusive_addresses(self):
         records = {
-            "one.example": self.answer("8.8.8.8"),
-            "two.example": self.answer("8.8.8.8"),
-            "three.example": self.answer("1.1.1.1"),
-            "four.example": self.answer("9.9.9.9"),
+            "one.example": ["8.8.8.8"],
+            "two.example": ["1.1.1.1"],
+            "three.example": ["9.9.9.9"],
+            "four.example": ["4.2.2.2"],
         }
-
-        def fake_resolver(domain, *args):
-            import socket
-            if domain not in records:
-                raise socket.gaierror()
-            return records[domain]
-
         addresses, failed, resolved = resolver_module.resolve_trackers(
-            list(records), resolver=fake_resolver,
-            min_resolved_ratio=0.75, min_unique_addresses=3,
+            list(records), resolver=lambda domain: records[domain],
+            min_resolved_ratio=1.0, min_unique_addresses=4,
         )
-        self.assertEqual(addresses, ["1.1.1.1", "8.8.8.8", "9.9.9.9"])
+        self.assertEqual(addresses, [
+            "1.1.1.1", "4.2.2.2", "8.8.8.8", "9.9.9.9"
+        ])
         self.assertEqual(failed, [])
         self.assertEqual(resolved, 4)
 
     def test_reports_unresolved_domains(self):
-        import socket
-
-        def fake_resolver(domain, *args):
-            if domain == "missing.example":
-                raise socket.gaierror()
-            return self.answer("8.8.8.8")
-
+        records = {
+            "one.example": ["8.8.8.8"],
+            "missing.example": [],
+        }
         addresses, failed, resolved = resolver_module.resolve_trackers(
-            ["one.example", "missing.example"],
-            resolver=fake_resolver,
-            min_resolved_ratio=0.5,
-            min_unique_addresses=1,
+            list(records), resolver=lambda domain: records[domain],
+            min_resolved_ratio=0.5, min_unique_addresses=1,
         )
         self.assertEqual(addresses, ["8.8.8.8"])
         self.assertEqual(failed, ["missing.example"])
         self.assertEqual(resolved, 1)
 
     def test_ignores_non_global_ipv4_addresses(self):
-        def fake_resolver(domain, *args):
-            if domain == "private.example":
-                return self.answer("192.168.1.1")
-            return self.answer("8.8.8.8")
-
+        records = {
+            "public.example": ["8.8.8.8"],
+            "private.example": ["192.168.1.1"],
+        }
         addresses, failed, resolved = resolver_module.resolve_trackers(
-            ["public.example", "private.example"],
-            resolver=fake_resolver,
-            min_resolved_ratio=0.5,
-            min_unique_addresses=1,
+            list(records), resolver=lambda domain: records[domain],
+            min_resolved_ratio=0.5, min_unique_addresses=1,
         )
         self.assertEqual(addresses, ["8.8.8.8"])
         self.assertEqual(failed, ["private.example"])
         self.assertEqual(resolved, 1)
 
+    def test_excludes_cloudflare_addresses(self):
+        records = {
+            "cloudflare.example": ["104.21.74.161", "172.67.159.222"],
+            "direct.example": ["8.8.8.8"],
+        }
+        addresses, failed, resolved = resolver_module.resolve_trackers(
+            list(records), resolver=lambda domain: records[domain],
+            min_resolved_ratio=1.0, min_unique_addresses=1,
+        )
+        self.assertEqual(addresses, ["8.8.8.8"])
+        self.assertEqual(failed, [])
+        self.assertEqual(resolved, 2)
+
+    def test_excludes_addresses_shared_by_tracker_domains(self):
+        records = {
+            "one.example": ["8.8.8.8"],
+            "two.example": ["8.8.8.8"],
+            "three.example": ["1.1.1.1"],
+        }
+        addresses, failed, resolved = resolver_module.resolve_trackers(
+            list(records), resolver=lambda domain: records[domain],
+            min_resolved_ratio=1.0, min_unique_addresses=1,
+        )
+        self.assertEqual(addresses, ["1.1.1.1"])
+        self.assertEqual(failed, [])
+        self.assertEqual(resolved, 3)
+
     def test_rejects_low_resolution_ratio(self):
-        import socket
-
-        def fake_resolver(domain, *args):
-            raise socket.gaierror()
-
         with self.assertRaisesRegex(ValueError, "domains resolved"):
             resolver_module.resolve_trackers(
                 ["one.example", "two.example"],
-                resolver=fake_resolver,
-                min_resolved_ratio=0.5,
-                min_unique_addresses=1,
+                resolver=lambda domain: [],
+                min_resolved_ratio=0.5, min_unique_addresses=1,
             )
 
-    def test_rejects_too_few_unique_addresses(self):
-        def fake_resolver(domain, *args):
-            return self.answer("8.8.8.8")
-
-        with self.assertRaisesRegex(ValueError, "unique IPv4 addresses"):
+    def test_rejects_too_few_exclusive_addresses(self):
+        records = {
+            "one.example": ["8.8.8.8"],
+            "two.example": ["8.8.8.8"],
+        }
+        with self.assertRaisesRegex(ValueError, "exclusive non-Cloudflare"):
             resolver_module.resolve_trackers(
-                ["one.example", "two.example"],
-                resolver=fake_resolver,
-                min_resolved_ratio=1.0,
-                min_unique_addresses=2,
+                list(records), resolver=lambda domain: records[domain],
+                min_resolved_ratio=1.0, min_unique_addresses=1,
             )
 
 

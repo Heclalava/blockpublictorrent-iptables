@@ -119,6 +119,16 @@ def load_source(name, url, kind):
     return valid
 
 
+def build_blocklists(trackers, websites):
+    blocked_domains = trackers | websites
+    tracker_text = "".join(domain + "\n" for domain in sorted(trackers))
+    hosts_text = "".join(
+        "0.0.0.0 " + domain + "\n"
+        for domain in sorted(blocked_domains)
+    )
+    return tracker_text, hosts_text
+
+
 def atomic_write_pair(outputs):
     staged = {}
 
@@ -154,19 +164,16 @@ def main():
     if len(trackers) < 450 or len(websites) < 3000:
         raise RuntimeError("Combined list validation failed")
 
-    tracker_text = "".join(domain + "\n" for domain in sorted(trackers))
-    website_text = "".join(
-        "0.0.0.0 " + domain + "\n" for domain in sorted(websites)
-    )
+    tracker_text, hosts_text = build_blocklists(trackers, websites)
 
     atomic_write_pair({
         ROOT / "trackers": tracker_text,
-        ROOT / "hostsTrackers": website_text,
+        ROOT / "hostsTrackers": hosts_text,
     })
 
     print()
     print(f"Generated trackers: {len(trackers)}")
-    print(f"Generated torrent websites: {len(websites)}")
+    print(f"Generated hosts entries: {len(trackers | websites)}")
     print("Updated trackers and hostsTrackers successfully.")
 
 

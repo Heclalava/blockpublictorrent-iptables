@@ -20,11 +20,11 @@ Each run performs the full update: IPv4 firewall rules, `/etc/trackers`, and the
 
 ## Firewall
 
-Tracker domains are resolved on the VPS to unique, globally routable IPv4 addresses. These addresses populate the dedicated `BLOCKPUBLICTORRENT` chain, hooked into `INPUT`, `FORWARD`, and `OUTPUT`. Unresolved domains and non-global addresses are skipped. The update aborts if fewer than 75% of tracker domains resolve or fewer than 50 unique IPv4 addresses are obtained, leaving the firewall unchanged. The script saves the live IPv4 ruleset to `/etc/iptables/rules.v4`. IPv6 rules are not modified.
+Tracker domains are queried directly against `1.1.1.1` on the VPS, bypassing local `/etc/hosts` overrides. Only globally routable IPv4 addresses outside Cloudflare's published IPv4 ranges are considered. An address returned by more than one tracker hostname is excluded; the remaining exclusive addresses populate the dedicated `BLOCKPUBLICTORRENT` chain, hooked into `INPUT`, `FORWARD`, and `OUTPUT`. The update aborts if fewer than 70% of tracker domains resolve or fewer than 50 exclusive non-Cloudflare IPv4 addresses remain, leaving the firewall unchanged. The script saves the live IPv4 ruleset to `/etc/iptables/rules.v4`. IPv6 rules are not modified. Shared-IP detection only compares the listed tracker hostnames and cannot establish that an address has no unrelated services.
 
 ## Hosts file
 
-Website entries are maintained between `# BEGIN BLOCKPUBLICTORRENT` and `# END BLOCKPUBLICTORRENT` in `/etc/hosts`. Other entries, including VPS hostname mappings, are preserved. On first migration, exact entries from `/root/hostsTrackers` are removed if that legacy file exists. Subsequent runs replace only the marked section.
+Tracker and torrent website domains are maintained as `0.0.0.0` entries between `# BEGIN BLOCKPUBLICTORRENT` and `# END BLOCKPUBLICTORRENT` in `/etc/hosts`. Other entries, including VPS hostname mappings, are preserved. On first migration, exact entries from `/root/hostsTrackers` are removed if that legacy file exists. Subsequent runs replace only the marked section. Applications using custom DNS or DNS-over-HTTPS may bypass `/etc/hosts`; the firewall IP rules provide additional coverage where safe exclusive addresses are available.
 
 
 ## Automated blocklist updates
@@ -37,7 +37,7 @@ Upstream sources:
 
 Generated files:
 - `trackers`: unique, sorted tracker hostnames.
-- `hostsTrackers`: unique, sorted torrent website domains mapped to `0.0.0.0`.
+- `hostsTrackers`: unique, sorted tracker and torrent website domains mapped to `0.0.0.0`.
 
 Lists are regenerated from current upstream data; removed entries are not retained indefinitely. The workflow tests the generator before committing changed lists.
 
