@@ -1,8 +1,31 @@
 Forked this from mrlongshen/blockpublictorrent-iptables in order to better maintain the trackers blacklists. I use this on some of my VPN servers to block clients from using torrents and getting DMCA complaints against the servers. 
 
-Install
+## Installation
 
-```wget https://github.com/Heclalava/blockpublictorrent-iptables/raw/main/bt.sh && chmod +x bt.sh && bash bt.sh```
+```bash
+wget https://github.com/Heclalava/blockpublictorrent-iptables/raw/main/bt.sh
+chmod +x bt.sh
+bash bt.sh
+```
+
+## Daily updates
+
+Add a root crontab entry manually, for example:
+
+```cron
+0 5 * * * /bin/bash /root/bt.sh
+```
+
+Each run performs the full update: IPv4 firewall rules, `/etc/trackers`, and the managed `/etc/hosts` block. The installer does not modify the root crontab.
+
+## Firewall
+
+Tracker domains use the dedicated IPv4 `BLOCKPUBLICTORRENT` chain, hooked into `INPUT`, `FORWARD`, and `OUTPUT`. The script saves the live IPv4 ruleset to `/etc/iptables/rules.v4`. IPv6 rules are not modified.
+
+## Hosts file
+
+Website entries are maintained between `# BEGIN BLOCKPUBLICTORRENT` and `# END BLOCKPUBLICTORRENT` in `/etc/hosts`. Other entries, including VPS hostname mappings, are preserved. On first migration, exact entries from `/root/hostsTrackers` are removed if that legacy file exists. Subsequent runs replace only the marked section.
+
 
 ## Automated blocklist updates
 
@@ -20,3 +43,5 @@ Lists are regenerated from current upstream data; removed entries are not retain
 
 Workflow: `.github/workflows/update-lists.yml`
 Generator: `scripts/update_lists.py`
+
+Hosts helper: `scripts/manage_hosts.py`

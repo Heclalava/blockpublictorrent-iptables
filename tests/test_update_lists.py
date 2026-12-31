@@ -8,6 +8,12 @@ SPEC = importlib.util.spec_from_file_location(
 module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 
+HOSTS_SPEC = importlib.util.spec_from_file_location(
+    "manage_hosts", Path(__file__).resolve().parents[1] / "scripts/manage_hosts.py"
+)
+hosts_module = importlib.util.module_from_spec(HOSTS_SPEC)
+HOSTS_SPEC.loader.exec_module(hosts_module)
+
 
 class HostnameTests(unittest.TestCase):
     def test_plain_domain(self):
@@ -57,6 +63,57 @@ class HostnameTests(unittest.TestCase):
 
     def test_single_label_rejected(self):
         self.assertIsNone(module.hostname("localhost"))
+
+
+class HostsMigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.old = "\n".join(
+            f"0.0.0.0 old{i}.example.com" for i in range(3000)
+        )
+        self.new = "\n".join(
+            f"0.0.0.0 new{i}.example.com" for i in range(3000)
+        )
+
+    def test_first_migration_preserves_unrelated_hosts(self):
+        original = (
+            "127.0.0.1 localhost.localdomain localhost\n"
+            "192.0.2.10 server.example server\n"
+            "0.0.0.0 unrelated.example\n"
+            + self.old + "\n"
+        )
+        result = hosts_module.update_hosts(original, self.new, self.old)
+        self.assertIn("127.0.0.1 localhost.localdomain localhost", result)
+        self.assertIn("192.0.2.10 server.example server", result)
+        self.assertIn("0.0.0.0 unrelated.example", result)
+        self.assertNotIn("old0.example.com", result)
+        self.assertIn("0.0.0.0 new0.example.com", result)
+
+    def test_missing_legacy_list_does_not_remove_existing_entries(self):
+        original = "127.0.0.1 localhost\n0.0.0.0 old.example\n"
+        result = hosts_module.update_hosts(original, self.new)
+        self.assertIn("0.0.0.0 old.example", result)
+
+    def test_repeated_update_replaces_only_managed_block(self):
+        original = (
+            "127.0.0.1 localhost\n"
+            + hosts_module.BEGIN + "\n"
+            + self.old + "\n"
+            + hosts_module.END + "\n"
+            "192.0.2.10 server.example\n"
+        )
+        result = hosts_module.update_hosts(original, self.new)
+        self.assertEqual(result.count(hosts_module.BEGIN), 1)
+        self.assertEqual(result.count(hosts_module.END), 1)
+        self.assertNotIn("old0.example.com", result)
+        self.assertIn("192.0.2.10 server.example", result)
+
+    def test_malformed_markers_are_rejected(self):
+        with self.assertRaises(ValueError):
+            hosts_module.update_hosts(hosts_module.BEGIN + "\n", self.new)
+
+    def test_invalid_blocklist_is_rejected(self):
+        with self.assertRaises(ValueError):
+            hosts_module.update_hosts("127.0.0.1 localhost\n", "0.0.0.0 invalid_domain\n")
 
 
 if __name__ == "__main__":
