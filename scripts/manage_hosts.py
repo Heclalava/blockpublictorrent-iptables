@@ -33,6 +33,16 @@ def parse_blocklist(text):
     return sorted(set(entries))
 
 
+def parse_legacy_blocklist(text):
+    """Return exact legacy hosts entries without trusting their domain fields."""
+    entries = set()
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) == 2 and fields[0] == "0.0.0.0":
+            entries.add(line)
+    return entries
+
+
 def update_hosts(hosts_text, blocklist_text, legacy_text=None):
     entries = parse_blocklist(blocklist_text)
     lines = hosts_text.splitlines()
@@ -50,7 +60,7 @@ def update_hosts(hosts_text, blocklist_text, legacy_text=None):
         lines = lines[:start] + lines[finish + 1:]
     elif legacy_text is not None:
         # Remove only exact entries from the previous generated blocklist.
-        legacy_entries = set(parse_blocklist(legacy_text))
+        legacy_entries = parse_legacy_blocklist(legacy_text)
         lines = [line for line in lines if line.rstrip("\r\n") not in legacy_entries]
 
     while lines and not lines[-1].strip():

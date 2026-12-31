@@ -115,6 +115,26 @@ class HostsMigrationTests(unittest.TestCase):
         self.assertNotIn("old0.example.com", result)
         self.assertIn("0.0.0.0 new0.example.com", result)
 
+    def test_malformed_legacy_entries_are_removed_exactly(self):
+        malformed = "\n".join((
+            "0.0.0.0 https://open.kickasstracker.com",
+            "0.0.0.0 thetradersden.org/forums/tracker",
+            "0.0.0.0 urlm.co/www.overget.org",
+        ))
+        original = (
+            "127.0.0.1 localhost\n"
+            "0.0.0.0 unrelated.example\n"
+            + malformed + "\n"
+        )
+        result = hosts_module.update_hosts(
+            original, self.new, self.old + "\n" + malformed
+        )
+        self.assertIn("127.0.0.1 localhost", result)
+        self.assertIn("0.0.0.0 unrelated.example", result)
+        for entry in malformed.splitlines():
+            self.assertNotIn(entry, result)
+        self.assertIn("0.0.0.0 new0.example.com", result)
+
     def test_missing_legacy_list_does_not_remove_existing_entries(self):
         original = "127.0.0.1 localhost\n0.0.0.0 old.example\n"
         result = hosts_module.update_hosts(original, self.new)
